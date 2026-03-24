@@ -78,6 +78,27 @@ AUTH_FAILURE_XML = textwrap.dedent("""\
     </response>
 """)
 
+VENDOR_EMPTY_XML = textwrap.dedent("""\
+    <?xml version="1.0" encoding="UTF-8"?>
+    <response>
+      <control>
+        <status>success</status>
+      </control>
+      <operation>
+        <authentication>
+          <status>success</status>
+        </authentication>
+        <result>
+          <status>success</status>
+          <function>readByQuery</function>
+          <controlid>{func_id}</controlid>
+          <data listtype="VENDOR" count="0" totalcount="2" numremaining="0" resultId="">
+          </data>
+        </result>
+      </operation>
+    </response>
+""")
+
 FUNCTION_FAILURE_XML = textwrap.dedent("""\
     <?xml version="1.0" encoding="UTF-8"?>
     <response>
@@ -125,13 +146,11 @@ def _mock_post(xml_template: str):
     """Return a mock that injects the func_id from the request XML."""
 
     def _side_effect(url, data=None, **kw):
-        # Extract the controlid from the <function> element in the payload
+        # Extract the controlid from the <function> element in the payload.
+        # Note: ElementTree does not support @attr XPath syntax, so we use attrib.
         root = ET.fromstring(data.decode() if isinstance(data, bytes) else data)
-        func_id = root.findtext("operation/content/function/@controlid") or ""
-        # Fallback: find via attrib
         func_el = root.find("operation/content/function")
-        if func_el is not None:
-            func_id = func_el.attrib.get("controlid", "")
+        func_id = func_el.attrib.get("controlid", "") if func_el is not None else ""
 
         response = MagicMock()
         response.text = xml_template.replace("{func_id}", func_id)
@@ -239,16 +258,10 @@ class TestClientQueryParsing(unittest.TestCase):
             )
             func_id = func_el.attrib.get("controlid", "") if func_el is not None else ""
 
-            # First page: return 2 rows; second page: return 0
-            if call_count == 1:
-                xml = VENDOR_SUCCESS_XML.replace("{func_id}", func_id)
-            else:
-                xml = VENDOR_SUCCESS_XML.replace("{func_id}", func_id).replace(
-                    '<VENDOR>\n              <RECORDNO>1</RECORDNO>\n              <VENDORID>V-001</VENDORID>\n              <NAME>Acme Supplies</NAME>\n              <STATUS>active</STATUS>\n            </VENDOR>\n            <VENDOR>\n              <RECORDNO>2</RECORDNO>\n              <VENDORID>V-002</VENDORID>\n              <NAME>Widget Co</NAME>\n              <STATUS>active</STATUS>\n            </VENDOR>',
-                    "",
-                )
+            # First page: return 2 rows; second page: return 0 (empty page stops pagination)
+            template = VENDOR_SUCCESS_XML if call_count == 1 else VENDOR_EMPTY_XML
             resp = MagicMock()
-            resp.text = xml
+            resp.text = template.replace("{func_id}", func_id)
             resp.raise_for_status = MagicMock()
             return resp
 
